@@ -1,21 +1,18 @@
 // Golden Boot Cup local server (Node 22, standard library only).
 //
-// `node serve.ts` serves game/ at http://localhost:8080 so the entry can
-// be played in desktop Chrome exactly as the grader's static hosting
-// would serve it. Development convenience only: it refuses any path that
-// resolves outside game/, and sends no-store so edits show on reload.
+// `node serve.ts` serves game/ at http://localhost:8080 so the entry
+// can be played in desktop Chrome exactly as the grader's static
+// hosting would serve it. Development convenience only: any path that
+// resolves outside game/ is refused, and no-store keeps edits fresh.
 import { createReadStream, statSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = resolve(fileURLToPath(new URL('./game', import.meta.url)));
+const GAME_ROOT = resolve(fileURLToPath(new URL('./game', import.meta.url)));
+const DEFAULT_PORT = 8080;
 
-const portArg = process.argv.indexOf('--port');
-const wanted = portArg === -1 ? 8080 : Number(process.argv[portArg + 1]);
-const port = Number.isInteger(wanted) && wanted > 0 && wanted < 65536 ? wanted : 8080;
-
-const TYPES: Record<string, string> = {
+const CONTENT_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8',
@@ -28,35 +25,52 @@ const TYPES: Record<string, string> = {
   '.ico': 'image/x-icon',
 };
 
-const server = createServer((request, response) => {
-  const url = new URL(request.url ?? '/', 'http://localhost');
-  let pathname: string;
+function requestedPort(argv: string[]): number {
+  const flagAt = argv.indexOf('--port');
+  const wanted = flagAt === -1 ? DEFAULT_PORT : Number(argv[flagAt + 1]);
+  const usable = Number.isInteger(wanted) && wanted > 0 && wanted < 65536;
+  return usable ? wanted : DEFAULT_PORT;
+}
+
+/** URL pathname for a request, or null when it cannot be decoded. */
+function decodePathname(request: IncomingMessage): string | null {
   try {
-    pathname = decodeURIComponent(url.pathname);
+    const { pathname } = new URL(request.url ?? '/', 'http://localhost');
+    const decoded = decodeURIComponent(pathname);
+    return decoded.endsWith('/') ? decoded + 'index.html' : decoded;
   } catch {
-    response.writeHead(400).end('bad request');
-    return;
+    return null;
   }
-  if (pathname.endsWith('/')) pathname += 'index.html';
+}
 
-  const file = resolve(join(root, normalize(pathname)));
-  if (file !== root && !file.startsWith(root + sep)) {
-    response.writeHead(403).end('forbidden');
-    return;
-  }
+/** Absolute file for a pathname, or null when it escapes game/. */
+function resolveInsideGame(pathname: string): string | null {
+  const file = resolve(join(GAME_ROOT, normalize(pathname)));
+  const inside = file === GAME_ROOT || file.startsWith(GAME_ROOT + sep);
+  return inside ? file : null;
+}
 
+function refuse(response: ServerResponse, status: number, message: string): void {
+  response.writeHead(status, { 'content-type': 'text/plain; charset=utf-8' });
+  response.end(message);
+}
+
+function serveFile(
+  request: IncomingMessage,
+  response: ServerResponse,
+  file: string,
+): void {
   let size: number;
   try {
     const stats = statSync(file);
     if (!stats.isFile()) throw new Error('not a file');
     size = stats.size;
   } catch {
-    response.writeHead(404).end('not found');
+    refuse(response, 404, 'not found');
     return;
   }
-
   response.writeHead(200, {
-    'content-type': TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream',
+    'content-type': CONTENT_TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream',
     'content-length': size,
     'cache-control': 'no-store',
   });
@@ -65,6 +79,21 @@ const server = createServer((request, response) => {
     return;
   }
   createReadStream(file).pipe(response);
+}
+
+const port = requestedPort(process.argv);
+const server = createServer((request, response) => {
+  const pathname = decodePathname(request);
+  if (pathname === null) {
+    refuse(response, 400, 'bad request');
+    return;
+  }
+  const file = resolveInsideGame(pathname);
+  if (file === null) {
+    refuse(response, 403, 'forbidden');
+    return;
+  }
+  serveFile(request, response, file);
 });
 
 server.listen(port, '127.0.0.1', () => {

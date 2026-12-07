@@ -23,9 +23,12 @@ for the whole cup run.
 - **Q** switches control to the team-mate nearest the ball.
 - Two 75-second halves with a broadcast clock, throw-ins, corners, goal
   kicks, a momentum meter, live commentary and a crowd that reacts.
+  Match-day weather rolls in with the seed — sunshine, sea breeze, a
+  passing shower that greases the surface, or golden hour.
   Level in the cup? A penalty shootout decides it — aim your corner,
   pick your dive.
-- Results screen: full stat tally, quests ticked off, S/A/B/C grade.
+- Results screen: full stat tally (saves included), quests ticked off,
+  and an S/A/B/C grade with its points itemised line by line.
 - Three difficulties, club records and cup progress saved in
   localStorage. Every sound — whistle, boot, post, crowd, goal horn —
   is synthesised in WebAudio.
