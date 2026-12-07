@@ -1,151 +1,200 @@
-// Synthesised match-day sound: whistle, boot on ball, post ping, crowd
-// bed and swell, goal horn. Everything is WebAudio oscillators and
-// filtered noise — no audio files, no network requests.
-export function createAudio() {
-  let ctx = null;
-  let master = null;
-  let crowdGain = null;
-  let muted = false;
+// Match-day sound, synthesised live: whistle, boot on ball, post ping,
+// net swish, crowd bed and swell, goal horn. WebAudio oscillators and
+// filtered noise only — no audio files, no network requests.
+//
+// One-shots are declared as recipes in tables below; the engine just
+// plays recipes, so adding a sound is adding a row.
 
-  // Browsers only let audio start from a user gesture, so the context is
-  // built lazily on first use and resumed whenever it is suspended.
+const MASTER_LEVEL = 0.5;
+
+// Tone recipes: [frequency, seconds, wave, volume, slideTo?]
+const TONES = {
+  postHigh: [1180, 0.5, 'sine', 0.14, 900],
+  postLow: [1760, 0.35, 'sine', 0.06, 1400],
+  groanFall: [220, 0.7, 'sine', 0.05, 165],
+  click: [660, 0.06, 'triangle', 0.07],
+  card: [880, 0.12, 'square', 0.05],
+  saveThump: [180, 0.18, 'sine', 0.16, 110],
+};
+
+// Noise-burst recipes: [seconds, filterHz, volume, filterType]
+const BURSTS = {
+  bounce: [0.06, 500, 0.05, 'lowpass'],
+  tackle: [0.14, 260, 0.16, 'lowpass'],
+  net: [0.45, 2400, 0.12, 'highpass'],
+  groan: [1.2, 420, 0.18, 'bandpass'],
+};
+
+const HORN_NOTES = [
+  [392, 0.5, 0],
+  [523, 0.6, 130],
+  [659, 0.9, 260],
+];
+
+export function createAudio() {
+  const rig = { ctx: null, master: null, crowdGain: null, muted: false };
+
+  // Browsers only start audio from a user gesture, so the context is
+  // built lazily on first use and resumed whenever suspended.
   function ensure() {
-    if (ctx) {
-      if (ctx.state === 'suspended') ctx.resume();
+    if (rig.ctx) {
+      if (rig.ctx.state === 'suspended') rig.ctx.resume();
       return true;
     }
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return false;
-    ctx = new AC();
-    master = ctx.createGain();
-    master.gain.value = muted ? 0 : 0.5;
-    // A gentle limiter keeps a goal horn over a roaring crowd from
-    // clipping on small speakers.
-    const limiter = ctx.createDynamicsCompressor();
-    limiter.threshold.value = -18;
+    const AudioCtor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtor) return false;
+    rig.ctx = new AudioCtor();
+    rig.master = rig.ctx.createGain();
+    rig.master.gain.value = rig.muted ? 0 : MASTER_LEVEL;
+    // A gentle limiter keeps horn-over-roar from clipping small speakers.
+    const limiter = rig.ctx.createDynamicsCompressor();
+    Object.assign(limiter.threshold, { value: -18 });
     limiter.knee.value = 18;
     limiter.ratio.value = 6;
-    master.connect(limiter).connect(ctx.destination);
-    startCrowd();
+    rig.master.connect(limiter);
+    limiter.connect(rig.ctx.destination);
+    startCrowdBed();
     return true;
   }
 
   function noiseBuffer(seconds) {
+    const { ctx } = rig;
     const frames = Math.max(1, Math.floor(ctx.sampleRate * seconds));
     const buffer = ctx.createBuffer(1, frames, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    const samples = buffer.getChannelData(0);
+    for (let i = 0; i < samples.length; i += 1) {
+      samples[i] = Math.random() * 2 - 1;
+    }
     return buffer;
   }
 
-  // The crowd is a looped noise bed through a bandpass; its level is
-  // ridden by setCrowd() as momentum swings.
-  function startCrowd() {
+  // The crowd is looped noise through a bandpass; setCrowd() rides its
+  // level as momentum swings.
+  function startCrowdBed() {
+    const { ctx } = rig;
     const source = ctx.createBufferSource();
     source.buffer = noiseBuffer(3);
     source.loop = true;
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = 700;
-    filter.Q.value = 0.4;
-    crowdGain = ctx.createGain();
-    crowdGain.gain.value = 0.015;
-    source.connect(filter).connect(crowdGain).connect(master);
+    const band = ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.value = 700;
+    band.Q.value = 0.4;
+    rig.crowdGain = ctx.createGain();
+    rig.crowdGain.gain.value = 0.015;
+    source.connect(band);
+    band.connect(rig.crowdGain);
+    rig.crowdGain.connect(rig.master);
     source.start();
   }
 
-  function tone(freq, dur, type, vol, slideTo) {
-    if (!ensure()) return;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    const now = ctx.currentTime;
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, now);
-    if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, now + dur);
-    gain.gain.setValueAtTime(vol, now);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-    osc.connect(gain).connect(master);
-    osc.start(now);
-    osc.stop(now + dur + 0.02);
+  function envelope(gainNode, peak, seconds) {
+    const now = rig.ctx.currentTime;
+    gainNode.gain.setValueAtTime(peak, now);
+    gainNode.gain.exponentialRampToValueAtTime(0.0001, now + seconds);
+    return now;
   }
 
-  function burst(dur, freq, vol, type = 'lowpass') {
+  function playTone([freq, seconds, wave, volume, slideTo]) {
     if (!ensure()) return;
-    const source = ctx.createBufferSource();
-    source.buffer = noiseBuffer(dur);
-    const filter = ctx.createBiquadFilter();
-    filter.type = type;
-    filter.frequency.value = freq;
+    const { ctx } = rig;
+    const osc = ctx.createOscillator();
     const gain = ctx.createGain();
+    const now = envelope(gain, volume, seconds);
+    osc.type = wave;
+    osc.frequency.setValueAtTime(freq, now);
+    if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, now + seconds);
+    osc.connect(gain);
+    gain.connect(rig.master);
+    osc.start(now);
+    osc.stop(now + seconds + 0.02);
+  }
+
+  function playBurst([seconds, filterHz, volume, filterType]) {
+    if (!ensure()) return;
+    const { ctx } = rig;
+    const source = ctx.createBufferSource();
+    source.buffer = noiseBuffer(seconds);
+    const filter = ctx.createBiquadFilter();
+    filter.type = filterType;
+    filter.frequency.value = filterHz;
+    const gain = ctx.createGain();
+    envelope(gain, volume, seconds);
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(rig.master);
+    source.start();
+  }
+
+  function whistleBlast(long) {
+    if (!ensure()) return;
+    const { ctx } = rig;
     const now = ctx.currentTime;
-    gain.gain.setValueAtTime(vol, now);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-    source.connect(filter).connect(gain).connect(master);
-    source.start(now);
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.value = 2350;
+    // The pea in the whistle: a fast LFO worrying the pitch.
+    const pea = ctx.createOscillator();
+    const peaDepth = ctx.createGain();
+    pea.frequency.value = 38;
+    peaDepth.gain.value = 260;
+    pea.connect(peaDepth);
+    peaDepth.connect(osc.frequency);
+    const holdUntil = now + (long ? 0.55 : 0.16);
+    const endAt = now + (long ? 0.7 : 0.24);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.06, now + 0.02);
+    gain.gain.setValueAtTime(0.06, holdUntil);
+    gain.gain.exponentialRampToValueAtTime(0.0001, endAt);
+    osc.connect(gain);
+    gain.connect(rig.master);
+    osc.start(now);
+    pea.start(now);
+    osc.stop(now + 0.8);
+    pea.stop(now + 0.8);
   }
 
   return {
     unlock: ensure,
     toggleMute() {
-      muted = !muted;
-      if (master) master.gain.value = muted ? 0 : 0.5;
-      return muted;
+      rig.muted = !rig.muted;
+      if (rig.master) rig.master.gain.value = rig.muted ? 0 : MASTER_LEVEL;
+      return rig.muted;
     },
-    get muted() { return muted; },
-    /** Ride the crowd bed; level is 0..1 from the match momentum. */
+    get muted() { return rig.muted; },
+    /** Ride the crowd bed; level runs 0..1 from match momentum. */
     setCrowd(level) {
-      if (!crowdGain) return;
-      const target = 0.012 + Math.min(1, Math.max(0, level)) * 0.05;
-      crowdGain.gain.setTargetAtTime(target, ctx.currentTime, 0.4);
+      if (!rig.crowdGain) return;
+      const clamped = Math.min(1, Math.max(0, level));
+      rig.crowdGain.gain.setTargetAtTime(
+        0.012 + clamped * 0.05, rig.ctx.currentTime, 0.4,
+      );
     },
-    whistle(long = false) {
-      if (!ensure()) return;
-      const now = ctx.currentTime;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'square';
-      osc.frequency.value = 2350;
-      // The pea in the whistle: a fast LFO worrying the pitch.
-      const lfo = ctx.createOscillator();
-      const lfoGain = ctx.createGain();
-      lfo.frequency.value = 38;
-      lfoGain.gain.value = 260;
-      lfo.connect(lfoGain).connect(osc.frequency);
-      const hold = long ? 0.55 : 0.16;
-      const end = long ? 0.7 : 0.24;
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.exponentialRampToValueAtTime(0.06, now + 0.02);
-      gain.gain.setValueAtTime(0.06, now + hold);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + end);
-      osc.connect(gain).connect(master);
-      osc.start(now);
-      lfo.start(now);
-      osc.stop(now + 0.8);
-      lfo.stop(now + 0.8);
-    },
+    whistle: whistleBlast,
     kick(power = 0.5) {
       const p = Math.min(1, Math.max(0, power));
-      burst(0.09, 320 + p * 500, 0.12 + p * 0.2);
+      playBurst([0.09, 320 + p * 500, 0.12 + p * 0.2, 'lowpass']);
     },
-    bounce() { burst(0.06, 500, 0.05); },
+    bounce() { playBurst(BURSTS.bounce); },
     post() {
-      tone(1180, 0.5, 'sine', 0.14, 900);
-      tone(1760, 0.35, 'sine', 0.06, 1400);
+      playTone(TONES.postHigh);
+      playTone(TONES.postLow);
     },
-    tackle() { burst(0.14, 260, 0.16); },
+    tackle() { playBurst(BURSTS.tackle); },
+    net() { playBurst(BURSTS.net); },
+    save() { playTone(TONES.saveThump); },
     cheer(big = false) {
-      burst(big ? 2.4 : 1.1, 1100, big ? 0.34 : 0.16, 'bandpass');
-      if (big) {
-        tone(392, 0.5, 'triangle', 0.12);
-        setTimeout(() => tone(523, 0.6, 'triangle', 0.12), 130);
-        setTimeout(() => tone(659, 0.9, 'triangle', 0.14), 260);
+      playBurst([big ? 2.4 : 1.1, 1100, big ? 0.34 : 0.16, 'bandpass']);
+      if (!big) return;
+      for (const [freq, seconds, delayMs] of HORN_NOTES) {
+        setTimeout(() => playTone([freq, seconds, 'triangle', 0.13]), delayMs);
       }
     },
     groan() {
-      burst(1.2, 420, 0.18, 'bandpass');
-      tone(220, 0.7, 'sine', 0.05, 165);
+      playBurst(BURSTS.groan);
+      playTone(TONES.groanFall);
     },
-    click() { tone(660, 0.06, 'triangle', 0.07); },
-    card() { tone(880, 0.12, 'square', 0.05); },
+    click() { playTone(TONES.click); },
+    card() { playTone(TONES.card); },
   };
 }

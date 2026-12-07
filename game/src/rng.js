@@ -1,60 +1,116 @@
-// Deterministic randomness plus the small numeric helpers every other
-// module leans on. Screenshot scenes replay from a seed, so nothing here
-// may reach for Math.random: a given seed must always tell the same story.
+// Seeded arithmetic kit shared by simulation, staging and menus.
+//
+// Screenshot scenes are replayed from a seed, so every random choice in
+// the match flows through makeRng(); Math.random is reserved for purely
+// cosmetic browser-side jitter outside the deterministic core.
 
 export const TAU = Math.PI * 2;
 
-export const clamp = (value, low, high) =>
-  value < low ? low : value > high ? high : value;
-
-export const lerp = (from, to, t) => from + (to - from) * t;
-
-export const dist = (ax, ay, bx, by) => Math.hypot(bx - ax, by - ay);
-
-export const angleTo = (ax, ay, bx, by) => Math.atan2(by - ay, bx - ax);
-
-/** Signed smallest turn from angle `a` to angle `b`, in (-PI, PI]. */
-export function angleDiff(a, b) {
-  let d = (b - a) % TAU;
-  if (d > Math.PI) d -= TAU;
-  if (d < -Math.PI) d += TAU;
-  return d;
+/** Pin `value` inside the closed interval [low, high]. */
+export function clamp(value, low, high) {
+  if (value < low) return low;
+  if (value > high) return high;
+  return value;
 }
 
-/** Ease one heading toward another along the short way round. */
+/** Linear blend: t=0 yields `from`, t=1 yields `to`. */
+export function lerp(from, to, t) {
+  return from + (to - from) * t;
+}
+
+/** Euclidean gap between two pitch points. */
+export function dist(ax, ay, bx, by) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  return Math.sqrt(dx * dx + dy * dy);
+}
+
+/** Heading from one point toward another, radians, +x is zero. */
+export function angleTo(ax, ay, bx, by) {
+  return Math.atan2(by - ay, bx - ax);
+}
+
+/**
+ * Signed shortest turn from heading `a` onto heading `b`.
+ * Result always lands in (-PI, PI], whichever way the inputs wrap.
+ */
+export function angleDiff(a, b) {
+  const wrapped = ((b - a) % TAU + TAU) % TAU;
+  return wrapped > Math.PI ? wrapped - TAU : wrapped;
+}
+
+/** Swing heading `a` a fraction `t` of the short way toward `b`. */
 export function angleLerp(a, b, t) {
   return a + angleDiff(a, b) * clamp(t, 0, 1);
 }
 
-/** Cubic ease-out, for banner pops and other UI motion. */
-export const easeOut = (t) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
-
-/**
- * A mulberry32 stream. Tiny, fast, and good enough for a football match;
- * crucially it is fully determined by the seed it starts from.
- */
-export function makeRng(seed) {
-  let state = (seed >>> 0) || 1;
-  const next = () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-  return {
-    next,
-    range: (low, high) => low + next() * (high - low),
-    int: (low, high) => low + Math.floor(next() * (high - low + 1)),
-    pick: (items) => items[Math.floor(next() * items.length)],
-    chance: (probability) => next() < probability,
-  };
+/** Cubic ease-out used by banner pops and other UI motion. */
+export function easeOut(t) {
+  const u = 1 - clamp(t, 0, 1);
+  return 1 - u * u * u;
 }
 
-/** Match-clock seconds as broadcast text, e.g. 4044 -> "67:24". */
+/** Smoothstep, handy for fades that should start and end gently. */
+export function smoothstep(t) {
+  const u = clamp(t, 0, 1);
+  return u * u * (3 - 2 * u);
+}
+
+/**
+ * mulberry32 stream factory. The generator is tiny and fast; what
+ * matters here is that one seed always replays one identical match.
+ * Helpers ride along so call sites read as intent, not arithmetic.
+ */
+export function makeRng(seed) {
+  let state = (seed >>> 0) || 0x9e3779b9;
+
+  function next() {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let mixed = state;
+    mixed = Math.imul(mixed ^ (mixed >>> 15), mixed | 1);
+    mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+  }
+
+  const api = {
+    next,
+    /** Float in [low, high). */
+    range(low, high) {
+      return low + next() * (high - low);
+    },
+    /** Integer in [low, high], both ends included. */
+    int(low, high) {
+      return low + Math.floor(next() * (high - low + 1));
+    },
+    /** One element of a non-empty list. */
+    pick(items) {
+      return items[Math.floor(next() * items.length)];
+    },
+    /** True with the given probability. */
+    chance(probability) {
+      return next() < probability;
+    },
+    /** Fisher-Yates shuffle of a copy; the input list is left alone. */
+    shuffled(items) {
+      const deck = [...items];
+      for (let i = deck.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(next() * (i + 1));
+        [deck[i], deck[j]] = [deck[j], deck[i]];
+      }
+      return deck;
+    },
+    /** Draw `count` distinct entries without replacement. */
+    sample(items, count) {
+      return api.shuffled(items).slice(0, Math.min(count, items.length));
+    },
+  };
+  return api;
+}
+
+/** Broadcast clock text: 4044 seconds becomes "67:24". */
 export function clockText(seconds) {
   const whole = Math.max(0, Math.floor(seconds));
-  const minutes = Math.floor(whole / 60);
-  const rest = whole % 60;
-  return `${minutes}:${String(rest).padStart(2, '0')}`;
+  const minutePart = Math.floor(whole / 60);
+  const secondPart = whole - minutePart * 60;
+  return `${minutePart}:${secondPart < 10 ? '0' : ''}${secondPart}`;
 }

@@ -1,13 +1,18 @@
-// Golden Boot Cup tuning table. Pitch geometry, kits, the four cup
-// opponents, difficulties, formation, talents, quests and the handful of
-// physics numbers all live here so balance changes stay in one file.
+// Golden Boot Cup data tables.
+//
+// Everything tunable is declared here as plain data: canvas and pitch
+// geometry, both kits, the four cup opponents, difficulty bends, the
+// 7-a-side formation, the talent draft pool, the twelve match quests,
+// the eight readable opponent states, match-day weather, and the
+// physics numbers. Logic modules read these tables; balance edits
+// should never need to touch logic.
 
 export const VIEW = { width: 1280, height: 800 };
 export const STEP = 1 / 60;
 
-// Pitch coordinates are metres: x runs goal to goal (0..100), y runs
-// touchline to touchline (0..64). The goal mouth is deliberately wide —
-// this is arcade football, and goals are the point.
+// Pitch space is metres. x runs goal to goal (0..100), y touchline to
+// touchline (0..64). The mouth is wider than regulation on purpose:
+// arcade football lives or dies on goals.
 export const PITCH = {
   length: 100,
   width: 64,
@@ -21,13 +26,11 @@ export const PITCH = {
   circleR: 9,
 };
 
-// Where the pitch is painted on the 1280x800 canvas: stands above the far
-// touchline, a strip of apron below the near one. `farInset` is how much
-// narrower the far touchline is drawn, for a gentle perspective squeeze.
+// Screen rectangle the pitch is painted into, plus `farInset`: how far
+// the far touchline is squeezed inward for broadcast perspective.
 export const STAGE = { top: 168, bottom: 748, left: 64, right: 1216, farInset: 84 };
 
-// A half lasts 75 real seconds; the broadcast clock stretches that to 45
-// match minutes so scorers get plausible-looking minutes.
+// A half is 75 real seconds stretched onto a 45-minute broadcast clock.
 export const HALF_SECONDS = 75;
 export const CLOCK_RATE = (45 * 60) / HALF_SECONDS;
 
@@ -42,10 +45,8 @@ export const PLAYER_TEAM = {
   motto: 'Four Sundays. One cup. Your name on the boot.',
 };
 
-// The road to the trophy. Each opponent is quicker, presses harder, passes
-// cleaner, shoots straighter and keeps goal better than the one before.
-// ai.speed multiplies top speed; press / shotSkill / keeper are 0..1;
-// passErr is aim error in radians.
+// The road to the trophy, easiest first. ai.speed scales top speed;
+// press / shotSkill / keeper run 0..1; passErr is aim error in radians.
 export const CUP_ROUNDS = [
   {
     round: 'GROUP GAME',
@@ -88,8 +89,8 @@ export const DIFFICULTIES = [
   { name: 'LEGEND', aiScale: 1.1, staminaDrain: 1.2 },
 ];
 
-// 7-a-side home spots for the side attacking +x; mirrored for the other
-// team. Roles: GK, DF, MF, FW. Numbers are what the crowd reads.
+// Home spots for a side attacking +x; the other team mirrors them.
+// Roles are GK / DF / MF / FW, numbers are what the crowd reads.
 export const FORMATION = [
   { role: 'GK', num: 1, x: 4, y: 32 },
   { role: 'DF', num: 4, x: 20, y: 20 },
@@ -100,8 +101,8 @@ export const FORMATION = [
   { role: 'FW', num: 9, x: 52, y: 32 },
 ];
 
-// After each cup win the player drafts one of three of these; picks stack
-// for the rest of the run, so a final side can carry three at once.
+// Drafted one at a time after each cup win; picks stack all run long,
+// so a final side can be carrying three at once.
 export const TALENTS = [
   { id: 'boots', name: 'Swift Boots', icon: '»', text: '+8% team pace, on and off the ball.' },
   { id: 'lungs', name: 'Iron Lungs', icon: '≈', text: 'Sprinting drains half the stamina.' },
@@ -111,8 +112,7 @@ export const TALENTS = [
   { id: 'captain', name: "Captain's Voice", icon: '♪', text: 'Team-mates make braver forward runs.' },
 ];
 
-// Three quests are drawn from this pool of twelve before every match and
-// ticked off live on the left-hand card.
+// Three of these twelve are drawn before every match and ticked live.
 export const QUEST_POOL = [
   { id: 'clean', name: 'Clean sheet', text: 'Concede no goals' },
   { id: 'two', name: 'Two-goal hero', text: 'Score at least twice' },
@@ -128,14 +128,40 @@ export const QUEST_POOL = [
   { id: 'ballwinner', name: 'Ball winners', text: 'Win four tackles' },
 ];
 
-// The opponent's readable intent, one of eight states on the right panel.
+// The opponent's readable intent: eight states on the right-hand panel.
 export const INTENT_STATES = [
   'PRESSING', 'MARKING', 'COUNTER', 'BUILDING',
   'CHASING', 'SETTLING', 'DESPERATE', 'CELEBRATING',
 ];
 
-// Movement and ball feel. Speeds are metres per second; the friction
-// figures are the fraction of velocity kept after one second.
+// Match-day weather, picked from the seed so replays agree. Weather is
+// presentation plus a whisper of physics: a wet ball skids a touch
+// further, a heavy pitch takes a fraction off sprinting legs.
+export const WEATHER = [
+  {
+    id: 'sun', label: 'Sunshine', skyTop: '#7ec8f7', skyBottom: '#cdeffd',
+    grassA: '#43aa52', grassB: '#4cb85c', ballKeep: 1, sprintKeep: 1,
+    line: 'The sun is out and the pitch looks a carpet.',
+  },
+  {
+    id: 'breeze', label: 'Sea breeze', skyTop: '#8fd0f2', skyBottom: '#dff6ff',
+    grassA: '#41a851', grassB: '#4db65e', ballKeep: 1, sprintKeep: 1,
+    line: 'A sea breeze is tugging at the corner flags.',
+  },
+  {
+    id: 'shower', label: 'Passing shower', skyTop: '#7fa8c9', skyBottom: '#cfdde8',
+    grassA: '#3b9950', grassB: '#45a857', ballKeep: 1.06, sprintKeep: 0.99,
+    line: 'A passing shower has greased the surface.',
+  },
+  {
+    id: 'golden', label: 'Golden hour', skyTop: '#f7c873', skyBottom: '#ffe9c4',
+    grassA: '#4aa24c', grassB: '#57b259', ballKeep: 1, sprintKeep: 1,
+    line: 'Golden hour over the harbour. Long shadows, big occasion.',
+  },
+];
+
+// Movement and ball feel. Speeds are metres per second; friction
+// figures are the share of velocity surviving one second.
 export const TUNING = {
   playerSpeed: 6.9,
   sprintSpeed: 9.4,
