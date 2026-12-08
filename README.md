@@ -29,6 +29,13 @@ for the whole cup run.
   pick your dive.
 - Results screen: full stat tally (saves included), quests ticked off,
   and an S/A/B/C grade with its points itemised line by line.
+- Between cup rounds, a **cup table** (played, won, drawn, lost, goals,
+  points) with the Golden Boot race, and the title screen shows the
+  road to the final with each round's score plus the boot race.
+- **Half-time substitutions**: three fresh legs on the bench — press
+  1 / 2 / 3 at half-time to replace the most tired outfield player.
+  Short passes stick now (a pass no longer bounces straight back to
+  the passer), and keepers read some shots and dive for the corner.
 - Three difficulties, club records and cup progress saved in
   localStorage. Every sound — whistle, boot, post, crowd, goal horn —
   is synthesised in WebAudio.
