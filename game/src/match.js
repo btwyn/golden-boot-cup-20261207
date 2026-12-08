@@ -4,7 +4,7 @@
 // supplies wishes; main.js feeds human input in and drains sound
 // events out. Everything random flows through the seeded rng.
 import {
-  CLOCK_RATE, FORMATION, HALF_SECONDS, PITCH, PLAYER_TEAM, QUEST_POOL,
+  BENCH, CLOCK_RATE, FORMATION, HALF_SECONDS, PITCH, PLAYER_TEAM, QUEST_POOL,
   TUNING, WEATHER,
 } from './config.js';
 import { angleDiff, angleLerp, angleTo, clamp, dist, makeRng } from './rng.js';
@@ -134,6 +134,7 @@ export function createMatch(opts) {
   const weather = WEATHER[Math.abs(Math.floor(seed)) % WEATHER.length];
   const m = {
     rng,
+    seed,
     dt: 1 / 60,
     round: opts.round,
     difficulty: opts.difficulty,
@@ -170,6 +171,19 @@ export function createMatch(opts) {
     lastScorerTeam: -1,
     setpiece: null,
     shootout: null,
+    shotRead: false,
+    // The bench: fixed shirts and hair, no rng draw, so adding subs
+    // never reshuffles an existing replay's decisions.
+    subs: BENCH.map((slot, i) => ({
+      ...slot,
+      skin: SKIN_TONES[i % SKIN_TONES.length],
+      hair: HAIR_COLOURS[(i + 2) % HAIR_COLOURS.length],
+      stamina: 1,
+      goals: 0,
+      used: false,
+    })),
+    subsUsed: 0,
+    subLog: [],
     events: [],
     timers: [],
     finished: false,
@@ -212,6 +226,9 @@ export function resetForKickoff(m, teamWithBall) {
   const taker = m.players.find((p) => p.team === teamWithBall && p.role === 'FW');
   taker.x = 50;
   taker.y = MID_Y;
+  // The kickoff taker plays it at once — otherwise the nearest
+  // opponent is on them before they have looked up.
+  taker.decisionT = 0;
   Object.assign(m.ball, freshBall(), { owner: taker, lastTouch: teamWithBall });
   m.ballTrail.length = 0;
   m.possessionAge = 0;
@@ -267,6 +284,13 @@ export function doShoot(m, p, tx, ty, power) {
   m.events.push('kick:' + (0.5 + charge * 0.5));
   const who = `${p.team === 0 ? 'Harbour' : m.round.name} No.${p.num}`;
   say(m, pickLine(m, LINES.shot, who));
+  // The defending keeper reads some shots and dives for the corner;
+  // the rest are beaten by the placement. Decided once per shot so
+  // the keeper commits instead of flip-flopping every step.
+  const defendingSkill = p.team === 0
+    ? m.oppAi.keeper
+    : 0.62 + talentBoost(m, 0, 'wall', 0.18);
+  m.shotRead = m.rng.chance(0.25 + defendingSkill * 0.75);
 }
 
 /**
@@ -314,6 +338,49 @@ function commitFoul(m, offender, victim) {
   showBanner(m, 'FOUL', `Free kick — No.${offender.num} goes in the book`, 1.8);
   say(m, `Foul by No.${offender.num}. The referee reaches for a card.`);
   startSetpiece(m, 'freekick', victim.team, clamp(victim.x, 6, 94), clamp(victim.y, 5, 59));
+}
+
+// ------------------------------------------------------------ substitutions
+
+/** The most tired outfield Harbour player — the one a sub replaces. */
+export function tiredestOutfield(m) {
+  let tired = null;
+  for (const p of m.players) {
+    if (p.team !== 0 || p.role === 'GK') continue;
+    if (!tired || p.stamina < tired.stamina) tired = p;
+  }
+  return tired;
+}
+
+/**
+ * Bring on a bench player at half-time, like for like: the substitute
+ * takes the most tired outfield player's slot, shirt and place in the
+ * shape, with fresh legs; the departing player takes the bench slot.
+ * Only at half-time, at most three a match. Returns false when the
+ * bench slot is spent or the whistle has already gone.
+ */
+export function doSub(m, benchIndex) {
+  if (m.phase !== 'halftime') return false;
+  const sub = m.subs?.[benchIndex];
+  if (!sub || sub.used || m.subsUsed >= 3) return false;
+  const off = tiredestOutfield(m);
+  if (!off) return false;
+  const offNum = off.num;
+  sub.used = true;
+  m.subsUsed += 1;
+  m.subs[benchIndex] = {
+    num: offNum, role: off.role, skin: off.skin, hair: off.hair,
+    stamina: off.stamina, goals: off.goals, used: true,
+  };
+  off.num = sub.num;
+  off.skin = sub.skin;
+  off.hair = sub.hair;
+  off.stamina = 1;
+  off.goals = 0;
+  m.subLog.push({ off: offNum, on: sub.num });
+  say(m, `Substitution — No.${sub.num} on for the tiring No.${offNum}. Fresh legs!`);
+  m.events.push('cheer');
+  return true;
 }
 
 // -------------------------------------------------------------- set pieces
@@ -516,7 +583,7 @@ function stepLivePlay(m, input, dt) {
   if (m.halfElapsed < HALF_SECONDS) return;
   if (m.half === 1) {
     m.phase = 'halftime';
-    m.phaseT = 3;
+    m.phaseT = 8; // long enough to read the bench and make a sub
     showBanner(m, 'HALF TIME', scoreline(m), 2.8);
     m.events.push('whistle:long');
     say(m, 'Half time. Oranges all round.');
@@ -602,7 +669,7 @@ export function matchGradeBreakdown(m) {
     ['Result', m.winner === 0 ? 50 : m.winner === -1 ? 22 : 0],
     ['Goal margin', clamp((m.score[0] - m.score[1]) * 7, -14, 21)],
     ['Quests', m.quests.filter((q) => q.done).length * 9],
-    ['Attacking intent', clamp(m.stats[0].shots * 1.2, 0, 8)],
+    ['Attack', clamp(m.stats[0].shots * 1.2, 0, 8)],
     ['Clean sheet', m.score[1] === 0 ? 6 : 0],
   ];
   const points = rows.reduce((sum, [, value]) => sum + value, 0);
@@ -1044,10 +1111,17 @@ function tipAway(m, keeper, speed) {
 function checkPossessionGain(m) {
   const ball = m.ball;
   const speed = Math.hypot(ball.vx, ball.vy);
+  // A pass still in flight can't bounce straight back to the passer:
+  // the ball starts a boot's length from their feet, inside the
+  // control radius, so without this every short pass was reclaimed on
+  // the next step and the pass count ran into the thousands. Once the
+  // ball has slowed to a walk it is fair game again.
+  const passLive = ball.passTeam !== undefined && speed > 3;
   let closest = null;
   let closestDist = Infinity;
   for (const p of m.players) {
     if (p.stunT > 0) continue;
+    if (passLive && p === ball.passFrom) continue;
     const gap = dist(p.x, p.y, ball.x, ball.y);
     if (gap < closestDist) {
       closestDist = gap;

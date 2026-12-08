@@ -641,9 +641,9 @@ export function drawMomentum(ctx, m) {
   card(ctx, 928, 16, 330, 58);
   text(ctx, 'MOMENTUM', 944, 34, 11, 800, INK, 'left');
   const mood = m.crowd > 0.72 ? 'ROARING' : m.crowd > 0.45 ? 'BUZZING' : 'MURMURING';
-  text(ctx, 'CROWD ' + mood, 1242, 34, 11, 800, INK, 'right');
+  text(ctx, mood, 1242, 34, 11, 800, INK, 'right');
   if (m.weather) {
-    text(ctx, m.weather.label.toUpperCase(), 1093, 34, 10, 700, '#5a7260');
+    text(ctx, m.weather.label.toUpperCase(), 1085, 34, 10, 700, '#5a7260');
   }
 
   // Blue pushes right for Harbour, red left for the visitors.
@@ -672,9 +672,9 @@ export function drawQuests(ctx, m) {
 
 export function drawIntentPanel(ctx, m) {
   card(ctx, 1096, 196, 172, 196);
-  text(ctx, m.round.short + ' INTENT', 1110, 216, 11.5, 800, INK, 'left');
+  text(ctx, m.round.short + ' INTENT', 1110, 214, 11.5, 800, INK, 'left');
   INTENT_STATES.forEach((state, i) => {
-    const y = 226 + i * 20;
+    const y = 234 + i * 20;
     const live = m.intent === state;
     if (live) fillRounded(ctx, 1106, y - 13, 152, 18, 5, m.round.shirtDark);
     text(

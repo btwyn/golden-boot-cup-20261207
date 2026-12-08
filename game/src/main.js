@@ -2,14 +2,15 @@
 // loop, translation of raw input into match input, sound cues, cup
 // progression and localStorage records. Screens dispatch through
 // tables so adding one is adding a row, not another branch.
-import { CUP_ROUNDS, DIFFICULTIES, STEP, TALENTS, VIEW } from './config.js';
-import { clamp } from './rng.js';
+import { CUP_ROUNDS, DIFFICULTIES, OTHER_FIXTURES, STEP, TALENTS, VIEW } from './config.js';
+import { clamp, makeRng } from './rng.js';
 import { createInput, held, moveVector, tapped } from './input.js';
 import { createAudio } from './audio.js';
-import { createMatch, matchGrade, stepMatch } from './match.js';
+import { createMatch, doSub, matchGrade, stepMatch } from './match.js';
 import { drawMatchScene, unproject } from './render.js';
 import {
-  drawHowTo, drawPaused, drawResults, drawShootout, drawTalentPick, drawTitle,
+  drawCupTable, drawHalftimeSubs, drawHowTo, drawPaused, drawResults,
+  drawShootout, drawTalentPick, drawTitle,
 } from './screens.js';
 import { stageShot } from './shots.js';
 
@@ -26,6 +27,11 @@ const audio = createAudio();
 const SAVE_KEY = 'golden-boot-cup-v1';
 const GRADE_RANK = { S: 4, A: 3, B: 2, C: 1 };
 const freshRecords = () => ({ cups: 0, wins: 0, goals: 0, bestGrade: '', quests: 0 });
+const freshTableRow = () => ({ p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0 });
+const freshTable = () => ({
+  HAR: freshTableRow(), DOC: freshTableRow(), MIL: freshTableRow(),
+  KIN: freshTableRow(), AUR: freshTableRow(),
+});
 
 function loadSave() {
   try {
@@ -35,9 +41,15 @@ function loadSave() {
       cupRound: clamp(raw.cupRound ?? 0, 0, 3),
       talents: Array.isArray(raw.talents) ? raw.talents : [],
       difficulty: clamp(raw.difficulty ?? 1, 0, 2),
+      cupResults: Array.isArray(raw.cupResults) ? raw.cupResults : [],
+      cupScorers: raw.cupScorers && typeof raw.cupScorers === 'object' ? raw.cupScorers : {},
+      cupTable: raw.cupTable && raw.cupTable.HAR ? raw.cupTable : freshTable(),
     };
   } catch {
-    return { records: freshRecords(), cupRound: 0, talents: [], difficulty: 1 };
+    return {
+      records: freshRecords(), cupRound: 0, talents: [], difficulty: 1,
+      cupResults: [], cupScorers: {}, cupTable: freshTable(),
+    };
   }
 }
 
@@ -55,6 +67,9 @@ const ui = {
   difficulty: save.difficulty,
   cupRound: save.cupRound,
   records: save.records,
+  cupResults: save.cupResults,
+  cupScorers: save.cupScorers,
+  cupTable: save.cupTable,
   resultsPrompt: 'Press ENTER to continue',
   talentChoices: [],
   talentIndex: 0,
@@ -124,13 +139,56 @@ function recordResult() {
     save.records.bestGrade = grade;
   }
   ui.records = save.records;
+  if (shell.cupMode) {
+    // Cup run bookkeeping: road scores, boot race, league table.
+    const roundIndex = ui.cupRound;
+    save.cupResults[roundIndex] = { us: match.score[0], them: match.score[1] };
+    for (const scorer of match.scorers) {
+      if (scorer.team !== 0) continue;
+      save.cupScorers[scorer.num] = (save.cupScorers[scorer.num] ?? 0) + 1;
+    }
+    updateCupTable(match, roundIndex);
+  }
   persist();
+}
+
+/** One table row after a match: played, goals, win/draw/loss. */
+function applyTableResult(row, gf, ga) {
+  row.p += 1;
+  row.gf += gf;
+  row.ga += ga;
+  if (gf > ga) row.w += 1;
+  else if (gf < ga) row.l += 1;
+  else row.d += 1;
+}
+
+/**
+ * Harbour's row from the real match; the other clubs' fixture is a
+ * seeded simulation, so the table is identical on every replay of a
+ * run and never touches the match rng stream.
+ */
+function updateCupTable(m, roundIndex) {
+  const table = save.cupTable;
+  applyTableResult(table.HAR, m.score[0], m.score[1]);
+  const fixture = OTHER_FIXTURES[roundIndex];
+  if (!fixture) return;
+  const rng = makeRng(m.seed * 31 + roundIndex * 17 + 5);
+  const aGoals = rng.int(0, 3);
+  const bGoals = rng.int(0, 3);
+  applyTableResult(table[fixture[0]], aGoals, bGoals);
+  applyTableResult(table[fixture[1]], bGoals, aGoals);
 }
 
 function resetCupRun() {
   save.cupRound = 0;
   save.talents = [];
+  save.cupResults = [];
+  save.cupScorers = {};
+  save.cupTable = freshTable();
   ui.cupRound = 0;
+  ui.cupResults = save.cupResults;
+  ui.cupScorers = save.cupScorers;
+  ui.cupTable = save.cupTable;
   ui.records = save.records;
   persist();
   toTitle();
@@ -160,7 +218,7 @@ function afterResults() {
   const pool = TALENTS.filter((t) => !save.talents.includes(t.id));
   ui.talentChoices = shuffledCopy(pool).slice(0, 3);
   ui.talentIndex = 0;
-  shell.screen = 'talent';
+  shell.screen = 'table'; // standings first, then the draft
   return undefined;
 }
 
@@ -266,7 +324,7 @@ function resultsPromptFor() {
   const { match } = shell;
   if (!shell.cupMode) return 'Press ENTER to return to the title';
   if (match.winner === 0 && ui.cupRound >= 3) return 'Press ENTER — CHAMPIONS!';
-  if (match.winner === 0) return 'Press ENTER for the talent draft';
+  if (match.winner === 0) return 'Press ENTER — see the cup table';
   return 'Press ENTER — the cup run ends here';
 }
 
@@ -278,6 +336,11 @@ function matchStep() {
       toTitle();
     }
     return;
+  }
+  if (shell.match.phase === 'halftime') {
+    for (const [index, key] of ['1', '2', '3'].entries()) {
+      if (tapped(input, key)) doSub(shell.match, index);
+    }
   }
   stepMatch(shell.match, matchInput(), STEP);
   drainAudio();
@@ -293,6 +356,10 @@ function matchStep() {
 
 function resultsStep() {
   if (tapped(input, 'enter', ' ') || input.click) afterResults();
+}
+
+function tableStep() {
+  if (tapped(input, 'enter', ' ') || input.click) shell.screen = 'talent';
 }
 
 function talentStep() {
@@ -321,6 +388,7 @@ const SCREEN_STEPS = {
   howto: howtoStep,
   match: matchStep,
   results: resultsStep,
+  table: tableStep,
   talent: talentStep,
 };
 
@@ -328,12 +396,14 @@ const SCREEN_PAINTERS = {
   title: () => drawTitle(ctx, shell.match, ui),
   howto: () => drawHowTo(ctx, shell.match),
   results: () => drawResults(ctx, shell.match, ui),
+  table: () => drawCupTable(ctx, shell.match, ui),
   talent: () => drawTalentPick(ctx, shell.match, ui),
   match: () => {
     if (shell.match.phase === 'shootout') {
       drawShootout(ctx, shell.match, shell.match.time);
     } else {
       drawMatchScene(ctx, shell.match);
+      if (shell.match.phase === 'halftime') drawHalftimeSubs(ctx, shell.match);
       if (shell.paused) drawPaused(ctx);
     }
   },

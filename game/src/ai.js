@@ -118,7 +118,7 @@ export function carrierDecision(m, p, skill) {
   p.passCd = Math.max(0, (p.passCd ?? 0) - m.dt);
 
   if (p.decisionT <= 0) {
-    p.decisionT = m.rng.range(0.3, 0.55);
+    p.decisionT = m.rng.range(0.2, 0.45);
     const action = pickCarrierAction(m, p, skill, { gx, goalDist, pressDist });
     if (action) return { action };
   }
@@ -144,7 +144,7 @@ function pickCarrierAction(m, p, skill, ctx) {
   if (wantsRelease && p.passCd <= 0) {
     const mate = bestPassTarget(m, p, skill);
     if (mate) {
-      p.passCd = 1.1;
+      p.passCd = 0.7;
       return { type: 'pass', to: mate, through: m.rng.chance(0.35) };
     }
   }
@@ -249,10 +249,22 @@ export function keeperWish(m, p, skill) {
   const gx = ownGoalX(p.team);
   const dir = attackDir(p.team);
   const ballDist = dist(ball.x, ball.y, gx, MID_Y);
+  // A loose ball in the box is the keeper's to collect — but a ball
+  // flying in at shot pace is not: chasing it abandons the line and
+  // every shot scores. Fast balls are met from the arc instead.
+  const ballSpeed = Math.hypot(ball.vx, ball.vy);
   const looseInBox = !ball.owner
     && Math.abs(ball.x - gx) < PITCH.boxDepth
-    && Math.abs(ball.y - MID_Y) < 17;
+    && Math.abs(ball.y - MID_Y) < 17
+    && ballSpeed < 12;
   if (looseInBox && ballDist < 15) return chase(p, ball.x, ball.y, true);
+  // The keeper read this shot: dive for where it crosses the line.
+  const headingHere = (p.team === 0 && ball.vx < 0) || (p.team === 1 && ball.vx > 0);
+  if (!ball.owner && ball.shooter && m.shotRead && headingHere && ballSpeed > 8) {
+    const t = clamp((gx - ball.x) / (ball.vx || 1), 0, 2);
+    const crossY = clamp(ball.y + ball.vy * t, MID_Y - 5, MID_Y + 5);
+    return chase(p, gx + dir * 2.5, crossY, true);
+  }
   const advance = clamp(14 - ballDist * 0.12, 2.2, 7) * (0.7 + skill.keeper * 0.5);
   const shade = 0.45 + skill.keeper * 0.2;
   const ty = MID_Y + clamp((ball.y - MID_Y) * shade, -5.5, 5.5);

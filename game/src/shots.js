@@ -7,8 +7,9 @@ import { angleTo, clamp, dist } from './rng.js';
 import { createMatch, stepMatch } from './match.js';
 
 // Autopilot memory across steps: how long the shot button has been
-// held while charging. One object so scenes can reset it cleanly.
-const pilot = { chargeFrames: 0 };
+// held while charging, and when the last pass went out — the gap
+// stops two team-mates ping-ponging the ball back and forth.
+const pilot = { chargeFrames: 0, lastPassAt: -99 };
 
 const blankInput = () => ({
   move: { x: 0, y: 0 },
@@ -64,7 +65,8 @@ function carrierHands(m, me, input) {
     return input;
   }
   pilot.chargeFrames = 0;
-  if (pressure < 3.6) {
+  if (pressure < 3.6 && m.time - pilot.lastPassAt > 1.2) {
+    pilot.lastPassAt = m.time;
     input.passPressed = true;
     input.aimWorld = { x: me.x + 18, y: me.y + (me.y < 32 ? 8 : -8) };
     return input;
@@ -109,6 +111,10 @@ const baseUi = () => ({
   difficulty: 1,
   cupRound: 2,
   records: { cups: 1, wins: 7, goals: 19, bestGrade: 'A', quests: 11 },
+  // The cup so far, as the title screen tells it: two rounds won,
+  // No.9 leading the boot race.
+  cupResults: [{ us: 3, them: 1 }, { us: 2, them: 0 }],
+  cupScorers: { 9: 4, 10: 3, 7: 2 },
   resultsPrompt: 'Press ENTER to continue',
   talentChoices: [],
   talentIndex: 0,
@@ -147,14 +153,27 @@ const SCENES = {
   },
 
   results(seed, ui) {
+    // A win by the smallest margin reads as a real football match;
+    // a 9-0 rout reads as a broken game. So prefer the tightest win,
+    // then the most goals, and only fall back to a draw or a loss.
+    const rank = (m) => {
+      if (m.winner === 0) return [0, m.score[0] - m.score[1], -m.score[0]];
+      if (m.winner === -1) return [1, 0, 0];
+      return [2, m.score[1] - m.score[0], 0];
+    };
+    const better = (a, b) => {
+      for (let i = 0; i < a.length; i += 1) {
+        if (a[i] !== b[i]) return a[i] < b[i];
+      }
+      return false;
+    };
     let best = null;
     for (let s = seed; s < seed + 6; s += 1) {
       const m = stagedMatch(s, 0, false, ['boots', 'golden']);
       simulate(m, 420, (mm) => mm.phase === 'fulltime');
-      if (!best || m.score[0] - m.score[1] > best.score[0] - best.score[1]) best = m;
-      if (best.winner === 0 && best.score[0] >= 2) break;
+      if (!best || better(rank(m), rank(best))) best = m;
     }
-    ui.resultsPrompt = 'Press ENTER for the talent draft';
+    ui.resultsPrompt = 'Press ENTER — see the cup table';
     return { match: best, screen: 'results', ui };
   },
 
@@ -174,6 +193,7 @@ const SCENES = {
 /** Stage one named scene; returns {match, screen, ui} for main.js. */
 export function stageShot(name, seed = 7) {
   pilot.chargeFrames = 0;
+  pilot.lastPassAt = -99;
   const scene = SCENES[name] ?? SCENES.match;
   return scene(seed, baseUi());
 }

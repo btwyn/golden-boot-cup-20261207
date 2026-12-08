@@ -112,6 +112,26 @@ export const TALENTS = [
   { id: 'captain', name: "Captain's Voice", icon: '♪', text: 'Team-mates make braver forward runs.' },
 ];
 
+// The bench: three fresh legs waiting for half-time. A substitute
+// takes the most tired outfield player's slot, like for like, so the
+// shape never changes — only the legs do.
+export const BENCH = [
+  { num: 11, role: 'MF' },
+  { num: 12, role: 'FW' },
+  { num: 14, role: 'DF' },
+];
+
+// The background fixture played between the other clubs while
+// Harbour City play their round: one club rests each round, and no
+// club plays twice in a round. Scores are seeded simulations, so the
+// cup table is the same every time a run is replayed.
+export const OTHER_FIXTURES = [
+  ['MIL', 'KIN'], // round 0 — Real Aurora rest
+  ['DOC', 'AUR'], // round 1 — Kingsport United rest
+  ['DOC', 'MIL'], // round 2 — Real Aurora rest
+  ['DOC', 'KIN'], // round 3 — Milltown Athletic rest
+];
+
 // Three of these twelve are drawn before every match and ticked live.
 export const QUEST_POOL = [
   { id: 'clean', name: 'Clean sheet', text: 'Concede no goals' },
@@ -166,7 +186,7 @@ export const TUNING = {
   playerSpeed: 6.9,
   sprintSpeed: 9.4,
   carrierSpeed: 6.1,
-  carrierSprint: 8.5,
+  carrierSprint: 7.9,
   ballFriction: 0.68,
   ballAirFriction: 0.86,
   gravity: 18,

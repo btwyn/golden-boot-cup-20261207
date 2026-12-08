@@ -6,7 +6,7 @@ import { clamp, clockText } from './rng.js';
 import {
   card, drawMatchScene, drawMomentum, drawScoreboard, font,
 } from './render.js';
-import { matchGrade, matchGradeBreakdown } from './match.js';
+import { matchGrade, matchGradeBreakdown, tiredestOutfield } from './match.js';
 
 const TAU = Math.PI * 2;
 const INK = '#1c2b1e';
@@ -64,13 +64,14 @@ export function drawTitle(ctx, m, ui) {
   drawMenuCard(ctx, ui);
   drawRecordsCard(ctx, ui);
   drawRoadCard(ctx, ui);
+  drawBootRace(ctx, ui);
 
   centred(
     ctx,
     'WASD move · SHIFT sprint · J pass / tackle · K through-ball / slide · hold SPACE to shoot · Q switch · mouse aims',
-    640, 606, 14.5, 700, '#33502f',
+    640, 614, 14.5, 700, '#33502f',
   );
-  centred(ctx, 'Enter or click to choose · M mute · P pause', 640, 632, 13, 600, FADED);
+  centred(ctx, 'Enter or click to choose · M mute · P pause', 640, 640, 13, 600, FADED);
 }
 
 function menuItems(ui) {
@@ -131,9 +132,11 @@ function drawRoadCard(ctx, ui) {
   ctx.font = font(14, 900);
   ctx.fillStyle = INK;
   ctx.fillText('THE ROAD TO THE FINAL', 936, 372);
+  drawTrophy(ctx, 1214, 362, 1);
   CUP_ROUNDS.forEach((round, i) => {
     const y = 404 + i * 40;
-    const beaten = i < ui.cupRound;
+    const result = ui.cupResults?.[i];
+    const beaten = Boolean(result) || i < ui.cupRound;
     ctx.fillStyle = round.shirt;
     ctx.beginPath();
     ctx.roundRect(936, y - 17, 30, 24, 5);
@@ -146,7 +149,63 @@ function drawRoadCard(ctx, ui) {
     ctx.font = font(11, 600);
     ctx.fillStyle = '#6a7a6a';
     ctx.fillText(round.round, 976, y + 13);
+    if (result) {
+      ctx.textAlign = 'right';
+      ctx.font = font(15, 900);
+      ctx.fillStyle = result.us > result.them ? '#0e9f6e' : '#c0392b';
+      ctx.fillText(`${result.us}–${result.them}`, 1224, y);
+    } else if (i === ui.cupRound) {
+      ctx.textAlign = 'right';
+      ctx.font = font(11, 800);
+      ctx.fillStyle = PLAYER_TEAM.shirtDark;
+      ctx.fillText('NEXT', 1224, y);
+    }
   });
+}
+
+/** Small gold cup for the road card header, drawn, never emoji. */
+function drawTrophy(ctx, x, y, s) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(s, s);
+  ctx.fillStyle = '#ffd23f';
+  ctx.strokeStyle = '#b97f10';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(-11, -12);
+  ctx.lineTo(11, -12);
+  ctx.lineTo(8, 2);
+  ctx.quadraticCurveTo(0, 8, -8, 2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(-12, -6, 5, Math.PI * 0.5, Math.PI * 1.5, true);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(12, -6, 5, Math.PI * 1.5, Math.PI * 0.5, true);
+  ctx.stroke();
+  ctx.fillRect(-2, 6, 4, 6);
+  ctx.fillRect(-9, 12, 18, 4);
+  ctx.restore();
+}
+
+/** The Golden Boot race: who is leading the cup's scoring charts. */
+function drawBootRace(ctx, ui) {
+  card(ctx, 36, 562, 1208, 32);
+  const entries = Object.entries(ui.cupScorers ?? {})
+    .map(([num, goals]) => ({ num: Number(num), goals }))
+    .sort((a, b) => b.goals - a.goals || a.num - b.num)
+    .slice(0, 3);
+  let line = '★  GOLDEN BOOT RACE';
+  if (!entries.length) {
+    line += '   —   no goals yet. The boot is up for grabs.';
+  } else {
+    line += '   —   ' + entries
+      .map((entry, i) => `${i === 0 ? '★ ' : ''}No.${entry.num}  ${entry.goals}`)
+      .join('      ·      ');
+  }
+  centred(ctx, line, 640, 587, 15, 900, INK);
 }
 
 // ----------------------------------------------------------------- how to
@@ -292,6 +351,119 @@ function drawGradePanel(ctx, m) {
     ctx.textAlign = 'left';
   });
   centred(ctx, `${Math.round(points)} pts`, 806, 650, 13, 800, FADED);
+}
+
+// ---------------------------------------------------------------- cup table
+
+const TABLE_CLUBS = [PLAYER_TEAM, ...CUP_ROUNDS];
+const TABLE_COLS = [
+  ['P', 700], ['W', 748], ['D', 796], ['L', 844],
+  ['GF', 892], ['GA', 940], ['GD', 988], ['PTS', 1036],
+];
+
+const tablePoints = (row) => row.w * 3 + row.d;
+
+/** Standings after the round just played, best first, Harbour in blue. */
+export function drawCupTable(ctx, m, ui) {
+  drawMatchScene(ctx, m, { bare: true, hideActive: true, noBanner: true });
+  dim(ctx, 0.42);
+  card(ctx, 220, 84, 840, 632);
+
+  const played = ui.cupRound - 1;
+  const last = ui.cupResults?.[played];
+  centred(ctx, 'CUP TABLE', 640, 148, 40, 900, INK);
+  if (last && played >= 0) {
+    centred(
+      ctx,
+      `After ${CUP_ROUNDS[played].round} — Harbour City ${last.us}–${last.them} ${CUP_ROUNDS[played].name}`,
+      640, 178, 15, 700, FADED,
+    );
+  }
+
+  const rows = TABLE_CLUBS.map((club) => {
+    const row = ui.cupTable?.[club.short] ?? { p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0 };
+    return { club, ...row, gd: row.gf - row.ga, pts: tablePoints(row) };
+  }).sort((a, b) => b.pts - a.pts || b.gd - a.gd || b.gf - a.gf);
+
+  ctx.font = font(13, 900);
+  ctx.fillStyle = FADED;
+  ctx.textAlign = 'left';
+  ctx.fillText('CLUB', 300, 216);
+  for (const [label, x] of TABLE_COLS) {
+    ctx.textAlign = 'right';
+    ctx.fillText(label, x, 216);
+  }
+
+  rows.forEach((row, i) => {
+    const y = 252 + i * 42;
+    if (row.club.short === PLAYER_TEAM.short) {
+      ctx.fillStyle = 'rgba(29,127,214,0.12)';
+      ctx.beginPath();
+      ctx.roundRect(268, y - 26, 784, 36, 8);
+      ctx.fill();
+    }
+    ctx.fillStyle = row.club.shirt;
+    ctx.beginPath();
+    ctx.roundRect(276, y - 22, 30, 24, 5);
+    ctx.fill();
+    centred(ctx, row.club.short, 291, y, 10.5, 900, row.club.shirt === '#f2f2f2' ? '#20242c' : '#ffffff');
+    ctx.textAlign = 'left';
+    ctx.font = font(16, 800);
+    ctx.fillStyle = INK;
+    ctx.fillText(`${i + 1}.  ${row.club.name}`, 316, y);
+    const values = [row.p, row.w, row.d, row.l, row.gf, row.ga, row.gd, row.pts];
+    ctx.font = font(16, 900);
+    values.forEach((value, j) => {
+      ctx.textAlign = 'right';
+      ctx.fillStyle = j === values.length - 1 ? PLAYER_TEAM.shirtDark : INK;
+      ctx.fillText(String(value), TABLE_COLS[j][1], y);
+    });
+  });
+
+  const scorers = Object.entries(ui.cupScorers ?? {})
+    .map(([num, goals]) => ({ num: Number(num), goals }))
+    .sort((a, b) => b.goals - a.goals || a.num - b.num)
+    .slice(0, 3);
+  centred(ctx, 'GOLDEN BOOT RACE', 640, 500, 14, 900, FADED);
+  const race = scorers.length
+    ? scorers.map((s, i) => `${i === 0 ? '★ ' : ''}No.${s.num} — ${s.goals}`).join('      ·      ')
+    : 'No goals yet — the boot is up for grabs.';
+  centred(ctx, race, 640, 528, 17, 800, INK);
+
+  const next = CUP_ROUNDS[ui.cupRound];
+  if (next) {
+    centred(ctx, `NEXT — ${next.round}: Harbour City v ${next.name}`, 640, 580, 17, 900, PLAYER_TEAM.shirtDark);
+    centred(ctx, next.blurb, 640, 606, 14, 700, FADED, 780);
+  }
+  centred(ctx, 'Press ENTER for the talent draft', 640, 690, 16, 800, INK);
+}
+
+// ------------------------------------------------------- half-time subs
+
+export function drawHalftimeSubs(ctx, m) {
+  if (m.phase !== 'halftime') return;
+  card(ctx, 340, 420, 600, 196);
+  centred(ctx, 'HALF-TIME SUBS', 640, 458, 22, 900, INK);
+  const tired = tiredestOutfield(m);
+  if (tired) {
+    centred(
+      ctx,
+      `No.${tired.num} is running on ${Math.round(tired.stamina * 100)}% stamina — fresh legs are waiting.`,
+      640, 488, 15, 700, FADED,
+    );
+  }
+  m.subs.forEach((sub, i) => {
+    const y = 522 + i * 26;
+    ctx.textAlign = 'left';
+    ctx.font = font(15, 800);
+    ctx.fillStyle = sub.used ? '#9a917f' : INK;
+    ctx.fillText(`${i + 1} · No.${sub.num}  ${sub.role}`, 400, y);
+    ctx.textAlign = 'right';
+    ctx.font = font(13, 700);
+    ctx.fillStyle = sub.used ? '#b0a696' : '#0e9f6e';
+    ctx.fillText(sub.used ? 'USED' : 'READY', 880, y);
+  });
+  centred(ctx, 'Press 1 / 2 / 3 to make a change — or wait for the whistle', 640, 592, 14, 700, FADED);
 }
 
 // ------------------------------------------------------------------ talent
